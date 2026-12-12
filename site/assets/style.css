@@ -223,10 +223,6 @@ p {
   margin: 0 0 16px;
 }
 
-section p + h3 {
-  margin-top: 36px;
-}
-
 .feature {
   border-top: 1px solid var(--line);
   padding-top: 4px;
@@ -266,7 +262,7 @@ ul {
   max-width: 65ch;
 }
 
-li {
+#limits li {
   margin-bottom: 8px;
 }
 

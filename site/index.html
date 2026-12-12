@@ -25,7 +25,7 @@
 <main class="wrap">
   <div class="hero">
     <h1>One lead agent. Bounded delegation to the others.</h1>
-    <p class="lede">Use Codex, Antigravity, Claude Code, or OpenCode as the orchestrator. The lead routes a bounded task to a peer agent, compares independent opinions when it matters, and reviews the result in a separate Git worktree — with machine acceptance run by the bridge and a recorded verdict for every implementation.</p>
+    <p class="lede">Use Codex, Antigravity, Claude Code, or OpenCode as the orchestrator. The lead routes one bounded task to a peer agent, gets independent opinions when a decision matters, and reviews the result in a separate Git worktree. The bridge runs machine acceptance itself and records the lead's verdict.</p>
     <div class="actions">
       <a class="button button-primary" href="#quick-start">Get started</a>
       <a class="button button-secondary" href="https://github.com/aa-blinov/agent-orchestrator">View on GitHub</a>
@@ -44,12 +44,12 @@
 
   <section id="quick-start">
     <h2>Quick start</h2>
-    <p>Install Python 3.12 or newer and the coding CLIs you want to use. Register the same bridge with each orchestrator you want to switch between, running these commands from the repository directory:</p>
+    <p>Install Python 3.12 or newer and the coding CLIs you will use. Register the same bridge with every host you may switch between. Run these commands from the repository directory:</p>
     <pre><code>codex mcp add --env AGENT_ORCHESTRATOR_HOST=codex local-agents -- python3 "$PWD/src/agent_orchestrator.py"
 agy mcp add --env AGENT_ORCHESTRATOR_HOST=agy local-agents python3 "$PWD/src/agent_orchestrator.py"
 claude mcp add --scope user --env AGENT_ORCHESTRATOR_HOST=claude local-agents -- python3 "$PWD/src/agent_orchestrator.py"
 opencode mcp add local-agents --global --env AGENT_ORCHESTRATOR_HOST=opencode -- python3 "$PWD/src/agent_orchestrator.py"</code></pre>
-    <p>On Windows, pass an absolute path to <code>src/agent_orchestrator.py</code> instead of <code>$PWD</code>. Restart the CLIs after registering. Whichever one you launch is the lead for that session; the bridge removes the active lead from its own peer list, so delegation cannot recurse. Model profiles and limits are described in the <a href="https://github.com/aa-blinov/agent-orchestrator/blob/main/docs/configuration.md">configuration guide</a>; for long-running work, raise the host's MCP tool timeout (the README shows the Codex settings).</p>
+    <p>On Windows, pass an absolute path to <code>src/agent_orchestrator.py</code> instead of <code>$PWD</code>. Restart the CLIs after registering. Whichever one you launch leads that session, and the bridge removes it from its own peer list so delegation cannot recurse. Model profiles and limits are in the <a href="https://github.com/aa-blinov/agent-orchestrator/blob/main/docs/configuration.md">configuration guide</a>. For long-running work, raise the host's MCP tool timeout; the README shows the Codex settings.</p>
   </section>
 
   <section id="features">
@@ -67,12 +67,12 @@ opencode mcp add local-agents --global --env AGENT_ORCHESTRATOR_HOST=opencode --
 
     <div class="feature">
       <h3>Machine acceptance, run by the bridge</h3>
-      <p>For implementation, the lead fixes <code>acceptance_commands</code> in the request before delegating — argv arrays, no shell. When the agent finishes, the bridge runs them itself in the worktree root, stops at the first failure, and marks the call as an error if acceptance fails. Criteria fixed in advance and executed by the bridge are a stronger signal than the lead re-reading its own framing in the diff.</p>
+      <p>For implementation, the lead fixes <code>acceptance_commands</code> in the request before delegating: argv arrays, no shell. When the agent finishes, the bridge runs them itself in the worktree root, stops at the first failure, and marks the call as an error if acceptance fails. Criteria fixed in advance and executed by the bridge are a stronger signal than the lead re-reading its own framing in the diff.</p>
     </div>
 
     <div class="feature">
       <h3>A ledger of outcomes, not just tokens</h3>
-      <p>Each call is recorded locally with its session, profile, base commit, diff hash, acceptance result, and token counters reported by the CLI. After reviewing and integrating or rejecting a diff, the lead records its verdict with <code>record_outcome</code>. <code>usage_report</code> then shows, per task, how much ran, what passed acceptance, and what was accepted — totals stay per agent and model, never summed across providers.</p>
+      <p>Each call is recorded locally with its session, profile, base commit, diff hash, acceptance result, and the token counters the CLI reported. After reviewing and integrating or rejecting a diff, the lead records its verdict with <code>record_outcome</code>. <code>usage_report</code> then shows per task what ran, what passed acceptance, and what was accepted. Totals stay per agent and model, never summed across providers.</p>
     </div>
 
     <div class="feature">
@@ -84,7 +84,7 @@ opencode mcp add local-agents --global --env AGENT_ORCHESTRATOR_HOST=opencode --
   <section id="limits">
     <h2>Limits, stated plainly</h2>
     <ul>
-      <li>A worktree separates file edits; it is <strong>not</strong> an OS sandbox. Each CLI keeps your user permissions — delegate only work and repositories you trust.</li>
+      <li>A worktree separates file edits; it is <strong>not</strong> an OS sandbox. Each CLI keeps your user permissions, so delegate only work and repositories you trust.</li>
       <li>The hard budget is four agent launches and three distinct peers per <code>task_id</code>. A parallel consultation consumes one launch per agent.</li>
       <li>Worktrees start from committed <code>HEAD</code>; uncommitted changes in the source checkout are not copied.</li>
       <li>The bridge never merges, pushes, or deletes your branches. The lead reviews the diff, runs checks, integrates, and records the verdict.</li>
