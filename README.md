@@ -2,6 +2,8 @@
 
 Use Codex, Antigravity, Claude Code, or OpenCode as the orchestrator. The active orchestrator can route bounded tasks to its peers, ask for parallel advice, and review implementation changes in a separate Git worktree.
 
+**Website:** [aa-blinov.github.io/agent-orchestrator](https://aa-blinov.github.io/agent-orchestrator/) · [Русская версия](https://aa-blinov.github.io/agent-orchestrator/ru/)
+
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 ---

@@ -1,0 +1,329 @@
+:root {
+  --primary: #2b3a55;
+  --bg: #faf7f2;
+  --surface: #fffdf9;
+  --ink: #223148;
+  --muted: #46586c;
+  --line: #d3dae2;
+  --line-strong: #2b3a55;
+  --radius: 8px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 17px;
+  line-height: 1.65;
+}
+
+::selection {
+  background: var(--primary);
+  color: var(--bg);
+}
+
+a {
+  color: var(--primary);
+  text-underline-offset: 3px;
+}
+
+a:hover {
+  color: var(--ink);
+}
+
+:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 3px;
+  border-radius: 2px;
+}
+
+.wrap {
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: 0 24px;
+}
+
+.topbar {
+  border-bottom: 1px solid var(--line);
+}
+
+.topbar-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding-top: 16px;
+  padding-bottom: 16px;
+}
+
+.brand {
+  font-weight: 700;
+  color: var(--primary);
+  text-decoration: none;
+  letter-spacing: -0.01em;
+}
+
+.topnav {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  flex-wrap: wrap;
+}
+
+.topnav a {
+  text-decoration: none;
+  font-size: 15px;
+}
+
+.topnav a:hover {
+  text-decoration: underline;
+}
+
+.lang-switch {
+  display: inline-flex;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.lang-switch a {
+  padding: 2px 12px;
+  font-size: 14px;
+}
+
+.lang-switch a[aria-current="page"] {
+  background: var(--primary);
+  color: var(--bg);
+  text-decoration: none;
+}
+
+.hero {
+  padding: 64px 0 40px;
+}
+
+h1 {
+  font-size: clamp(2rem, 5vw, 3.25rem);
+  line-height: 1.12;
+  letter-spacing: -0.02em;
+  color: var(--primary);
+  margin: 0 0 16px;
+  max-width: 22ch;
+  text-wrap: balance;
+}
+
+.lede {
+  font-size: 1.15rem;
+  color: var(--muted);
+  max-width: 65ch;
+  margin: 0 0 28px;
+}
+
+.actions {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.button {
+  display: inline-block;
+  padding: 10px 20px;
+  border-radius: var(--radius);
+  border: 1px solid var(--primary);
+  font-weight: 600;
+  text-decoration: none;
+  transition: background-color 0.15s ease-out, color 0.15s ease-out;
+}
+
+.button-primary {
+  background: var(--primary);
+  color: var(--bg);
+}
+
+.button-primary:hover {
+  background: var(--ink);
+  color: var(--bg);
+}
+
+.button-secondary {
+  background: transparent;
+  color: var(--primary);
+}
+
+.button-secondary:hover {
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.mechanism {
+  list-style: none;
+  display: flex;
+  align-items: stretch;
+  gap: 26px;
+  margin: 0 0 16px;
+  padding: 0;
+}
+
+.mechanism li {
+  flex: 1 1 0;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  padding: 12px 14px;
+  font-size: 15px;
+  line-height: 1.4;
+  color: var(--primary);
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  position: relative;
+}
+
+.mechanism li:not(:last-child)::after {
+  content: "→";
+  position: absolute;
+  top: 50%;
+  right: -20px;
+  transform: translateY(-50%);
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.mechanism-note {
+  color: var(--muted);
+  font-size: 15px;
+  margin: 0 0 8px;
+  max-width: 65ch;
+}
+
+section {
+  padding: 40px 0 8px;
+}
+
+h2 {
+  font-size: 1.6rem;
+  letter-spacing: -0.02em;
+  color: var(--primary);
+  margin: 0 0 16px;
+  text-wrap: balance;
+}
+
+h3 {
+  font-size: 1.1rem;
+  color: var(--primary);
+  margin: 32px 0 8px;
+}
+
+p {
+  max-width: 65ch;
+  margin: 0 0 16px;
+}
+
+section p + h3 {
+  margin-top: 36px;
+}
+
+.feature {
+  border-top: 1px solid var(--line);
+  padding-top: 4px;
+  margin-top: 28px;
+}
+
+.feature h3 {
+  margin-top: 20px;
+}
+
+pre {
+  background: var(--primary);
+  color: var(--bg);
+  border-radius: var(--radius);
+  padding: 16px 20px;
+  overflow-x: auto;
+  font-size: 14.5px;
+  line-height: 1.55;
+  margin: 0 0 16px;
+}
+
+code {
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 0.92em;
+}
+
+p code, li code {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 1px 6px;
+}
+
+ul {
+  padding-left: 22px;
+  margin: 0 0 16px;
+  max-width: 65ch;
+}
+
+li {
+  margin-bottom: 8px;
+}
+
+footer {
+  border-top: 1px solid var(--line);
+  margin-top: 64px;
+  padding: 24px 0 40px;
+  color: var(--muted);
+  font-size: 15px;
+}
+
+footer p {
+  margin-bottom: 8px;
+}
+
+@media (max-width: 760px) {
+  .topbar-inner {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+  }
+
+  .brand {
+    white-space: nowrap;
+  }
+
+  .topnav {
+    gap: 14px;
+  }
+
+  pre {
+    font-size: 12.5px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  .mechanism {
+    flex-direction: column;
+    gap: 26px;
+  }
+
+  .mechanism li:not(:last-child)::after {
+    content: "↓";
+    top: auto;
+    bottom: -22px;
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+  }
+
+  .hero {
+    padding-top: 40px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .button {
+    transition: none;
+  }
+}

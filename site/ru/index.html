@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent Orchestrator — делегирование задач кодовым агентам по MCP</title>
+<meta name="description" content="Локальный MCP-мост: Codex, Antigravity, Claude Code или OpenCode ведёт работу и передаёт ограниченные задачи другим агентам, мост гоняет машинную приёмку в Git worktree и записывает исход.">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="wrap topbar-inner">
+    <a class="brand" href="../">Agent Orchestrator</a>
+    <nav class="topnav" aria-label="Навигация по сайту">
+      <a href="#quick-start">Быстрый старт</a>
+      <a href="#features">Что умеет</a>
+      <a href="https://github.com/aa-blinov/agent-orchestrator">GitHub</a>
+      <span class="lang-switch" role="group" aria-label="Язык страницы">
+        <a href="../" hreflang="en">EN</a><a href="./" hreflang="ru" aria-current="page">RU</a>
+      </span>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="hero">
+    <h1>Один ведущий агент. Остальные получают ограниченные задачи.</h1>
+    <p class="lede">Возьмите ведущим Codex, Antigravity, Claude Code или OpenCode. Ведущий передаёт задачу исполнителю, при споре спрашивает двух-трёх агентов там, где это меняет решение, а результат смотрит в отдельной рабочей копии Git. Приёмку запускает сам мост, вердикт по реализации ведущий записывает в журнал.</p>
+    <div class="actions">
+      <a class="button button-primary" href="#quick-start">Быстрый старт</a>
+      <a class="button button-secondary" href="https://github.com/aa-blinov/agent-orchestrator">Код на GitHub</a>
+    </div>
+  </div>
+
+  <ol class="mechanism" aria-label="Как устроено делегирование">
+    <li>Ведущий CLI</li>
+    <li>MCP-мост</li>
+    <li>Агент-исполнитель</li>
+    <li>Рабочая копия Git</li>
+    <li>Приёмка от моста</li>
+    <li>Вердикт в журнале</li>
+  </ol>
+  <p class="mechanism-note">Мост запускает родные CLI каждого поставщика, поэтому вход и выбор модели остаются у них. Сливает и пушит мост не он, а ведущий после проверки.</p>
+
+  <section id="quick-start">
+    <h2>Быстрый старт</h2>
+    <p>Поставьте Python 3.12 или новее и те CLI агентов, которыми собираетесь пользоваться. Зарегистрируйте один и тот же мост в каждой ведущей программе, которую хотите чередовать. Команды запускают из каталога репозитория:</p>
+    <pre><code>codex mcp add --env AGENT_ORCHESTRATOR_HOST=codex local-agents -- python3 "$PWD/src/agent_orchestrator.py"
+agy mcp add --env AGENT_ORCHESTRATOR_HOST=agy local-agents python3 "$PWD/src/agent_orchestrator.py"
+claude mcp add --scope user --env AGENT_ORCHESTRATOR_HOST=claude local-agents -- python3 "$PWD/src/agent_orchestrator.py"
+opencode mcp add local-agents --global --env AGENT_ORCHESTRATOR_HOST=opencode -- python3 "$PWD/src/agent_orchestrator.py"</code></pre>
+    <p>В Windows вместо <code>$PWD</code> укажите абсолютный путь к <code>src/agent_orchestrator.py</code>. После регистрации перезапустите CLI: запущенная программа становится ведущей на эту сессию, а мост убирает её из списка собственных исполнителей, чтобы делегирование не зацикливалось. Профили моделей и настройки описаны в <a href="https://github.com/aa-blinov/agent-orchestrator/blob/main/docs/configuration.md">руководстве по конфигурации</a>. Для долгих вызовов поднимите тайм-аут MCP-инструмента у ведущей программы — готовый пример для Codex есть в README.</p>
+  </section>
+
+  <section id="features">
+    <h2>Что умеет</h2>
+
+    <div class="feature">
+      <h3>Одна ограниченная задача одному исполнителю</h3>
+      <p><code>delegate_agent</code> запускает агента в режиме чтения или реализации. Реализация стартует от текущего <code>HEAD</code> в новой ветке и рабочей копии и возвращает diff на проверку. По умолчанию схема короткая: ведущий и один исполнитель. Отдельного проверяющего или исследователя добавляйте только там, где цена ошибки это оправдывает.</p>
+    </div>
+
+    <div class="feature">
+      <h3>Два-три мнения параллельно</h3>
+      <p><code>consult_agents</code> собирает независимые ответы только для чтения от двух или трёх разных агентов сразу. Инструмент нужен для дорогих или по-настоящему спорных решений, где сравнение взглядов способно изменить выбор. Он заменяет отдельный исследовательский вызов, а не складывается с ним.</p>
+    </div>
+
+    <div class="feature">
+      <h3>Машинная приёмка от моста, а не глазами ведущего</h3>
+      <p>Перед реализацией ведущий фиксирует в запросе <code>acceptance_commands</code> — массивы аргументов без оболочки. Когда исполнитель закончил, мост сам запускает эти команды в корне рабочей копии, останавливается на первой неудаче и помечает вызов ошибкой, если приёмка не пройдена. Критерии задают заранее и проверяет не автор формулировки, а исполнение.</p>
+    </div>
+
+    <div class="feature">
+      <h3>Журнал с исходами, а не только с токенами</h3>
+      <p>Каждый вызов мост пишет локально: сессию, профиль, базовый коммит, хэш diff, результат приёмки и счётчики токенов от CLI. Проверив diff и приняв или отклонив его, ведущий записывает вердикт через <code>record_outcome</code>. Отчёт <code>usage_report</code> по задаче показывает и попытки, и приёмку, и вердикты; токены при этом не суммируются между разными поставщиками.</p>
+    </div>
+
+    <div class="feature">
+      <h3>Родные входы, мост без секретов</h3>
+      <p>Мост только стартует установленные CLI и передаёт модель лишь тогда, когда её выбрал профиль или настройка роли. Учётные записи поставщиков он не читает и не копирует, а нужен ему один лишь стандартный Python.</p>
+    </div>
+  </section>
+
+  <section id="limits">
+    <h2>Ограничения — как есть</h2>
+    <ul>
+      <li>Рабочая копия разделяет правки, но песочницей не является: каждый CLI работает с вашими правами пользователя. Передавайте только код и репозитории, которым доверяете.</li>
+      <li>Бюджет жёсткий: четыре запуска агентов и три разных помощника на один <code>task_id</code>. Параллельная консультация тратит запуск на участника.</li>
+      <li>Рабочие копии создаются от закоммиченного <code>HEAD</code>: незакоммиченную работу ведущего исполнитель не увидит.</li>
+      <li>Мост ничего не сливает, не отправляет и не удаляет ваши ветки. Diff смотрит ведущий, он же гоняет проверки, вливает результат и ставит вердикт.</li>
+    </ul>
+    <p>Подробнее читайте <a href="https://github.com/aa-blinov/agent-orchestrator/blob/main/docs/architecture.md">описание архитектуры</a> и <a href="https://github.com/aa-blinov/agent-orchestrator/blob/main/docs/example-complex-task.ru.md">пример сложной задачи с контролем вызовов</a> в репозитории.</p>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>Agent Orchestrator — локальный MCP-мост на стандартном Python без лишних зависимостей: нужны только Python 3.12+ и установленные CLI агентов.</p>
+    <p><a href="https://github.com/aa-blinov/agent-orchestrator">Исходный код</a> · <a href="https://github.com/aa-blinov/agent-orchestrator/blob/main/README.md">README</a> · <a href="https://github.com/aa-blinov/agent-orchestrator/blob/main/LICENSE">Лицензия MIT</a> · <a href="../">English version</a></p>
+  </div>
+</footer>
+</body>
+</html>
