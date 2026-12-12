@@ -19,6 +19,7 @@ All notable changes to Agent Orchestrator. Versions are ordered newest first.
 - Polished the GitHub Pages landing copy in both languages after a full reread and removed a dead CSS rule.
 - Re-ran the humanizer check over the full Russian landing text and removed long-dash constructions and remaining bureaucratic markers without changing any facts or figures.
 - Ran Impeccable doctor repairs on the design artifacts: compacted `DESIGN.md` to its map (full text preserved in `.impeccable/design-full.md`), refreshed the `design.json` sidecar, and enabled the design hook.
+- Added a Components section to the compact `DESIGN.md` map from the shipped CSS and full original, closing the last doctor coverage finding.
 - Adjusted the Pages layout after visual review: narrower 920px container with a 72ch text measure on desktop, a compact stacked mechanism on phones, and code commands that wrap instead of clipping.
 
 ## [0.4.5] - 2026-11-27
