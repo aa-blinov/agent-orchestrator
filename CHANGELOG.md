@@ -4,6 +4,17 @@ All notable changes to Agent Orchestrator. Versions are ordered newest first.
 
 ## [Unreleased]
 
+### Added
+
+- Added `acceptance_commands` and `acceptance_timeout` to implementation delegation. The bridge runs the fixed argv commands itself in the worktree after the agent finishes, stops at the first failure, and marks the call as an error when acceptance fails.
+- Added `record_outcome` for the lead to store its verdict (`accepted`, `rejected`, `needs_rework`) on the latest implementation call of a task.
+- The usage ledger now stores `session_id`, profile, base commit, diff hash, acceptance status with per-command exit codes and durations, and verdicts alongside token counters. Existing databases gain the columns by migration; prompts, responses, and acceptance output are still not stored.
+- `usage_report` now summarizes acceptance and verdicts per task.
+
+### Fixed
+
+- Documentation described the call budget as per-chat in places; it is enforced per `task_id`, with `session_id` recorded per call for traceability.
+
 ## [0.4.5] - 2026-11-27
 
 ### Changed
