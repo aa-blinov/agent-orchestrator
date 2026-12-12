@@ -17,6 +17,7 @@ All notable changes to Agent Orchestrator. Versions are ordered newest first.
 
 - Documentation described the call budget as per-chat in places; it is enforced per `task_id`, with `session_id` recorded per call for traceability.
 - Polished the GitHub Pages landing copy in both languages after a full reread and removed a dead CSS rule.
+- Re-ran the humanizer check over the full Russian landing text and removed long-dash constructions and remaining bureaucratic markers without changing any facts or figures.
 - Adjusted the Pages layout after visual review: narrower 920px container with a 72ch text measure on desktop, a compact stacked mechanism on phones, and code commands that wrap instead of clipping.
 
 ## [0.4.5] - 2026-11-27
