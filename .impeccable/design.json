@@ -1,21 +1,138 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-01-01T00:00:00Z",
-  "title": "Design System: Codex Agent Orchestrator",
+  "generatedAt": "2026-12-12T10:32:39Z",
+  "title": "Design System: Agent Orchestrator",
   "extensions": {
-    "colorMeta": {},
-    "typographyMeta": {},
+    "colorMeta": {
+      "primary": {
+        "role": "primary",
+        "displayName": "Сланцевый",
+        "canonical": "#2b3a55",
+        "tonalRamp": [
+          "oklch(15% 0.028 262)",
+          "oklch(27% 0.037 262)",
+          "oklch(39% 0.046 262)",
+          "oklch(51% 0.051 262)",
+          "oklch(63% 0.051 262)",
+          "oklch(75% 0.046 262)",
+          "oklch(86% 0.037 262)",
+          "oklch(95% 0.015 262)"
+        ]
+      },
+      "neutral-bg": {
+        "role": "neutral",
+        "displayName": "Тёплая бумага",
+        "canonical": "#faf7f2",
+        "tonalRamp": [
+          "oklch(15% 0.004 81)",
+          "oklch(27% 0.005 81)",
+          "oklch(39% 0.007 81)",
+          "oklch(51% 0.007 81)",
+          "oklch(63% 0.007 81)",
+          "oklch(75% 0.007 81)",
+          "oklch(86% 0.005 81)",
+          "oklch(95% 0.002 81)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "body": {
+        "displayName": "Body",
+        "purpose": "Основной текст."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Заголовки."
+      }
+    },
     "shadows": [],
-    "motion": [],
-    "breakpoints": []
+    "motion": [
+      {
+        "name": "button-color",
+        "value": "background-color 0.15s ease-out, color 0.15s ease-out",
+        "purpose": "Переходы кнопок лендинга; при prefers-reduced-motion отключаются."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "narrow",
+        "value": "760px"
+      }
+    ]
   },
-  "components": [],
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "description": "Основная кнопка лендинга: ведёт к быстрому старту.",
+      "html": "<a class=\"ds-button ds-button-primary\" href=\"#quick-start\">Get started</a>",
+      "css": ".ds-button { display: inline-block; padding: 10px 20px; border-radius: 8px; border: 1px solid #2b3a55; font-family: system-ui, -apple-system, \"Segoe UI\", sans-serif; font-weight: 600; text-decoration: none; transition: background-color 0.15s ease-out, color 0.15s ease-out; } .ds-button-primary { background: #2b3a55; color: #faf7f2; } .ds-button-primary:hover { background: #223148; color: #faf7f2; } .ds-button-primary:active { background: #223148; color: #faf7f2; } .ds-button-primary:focus-visible { outline: 2px solid #2b3a55; outline-offset: 3px; border-radius: 2px; }"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "description": "Второстепенная кнопка лендинга: ссылка на GitHub.",
+      "html": "<a class=\"ds-button ds-button-secondary\" href=\"https://github.com/aa-blinov/agent-orchestrator\">View on GitHub</a>",
+      "css": ".ds-button { display: inline-block; padding: 10px 20px; border-radius: 8px; border: 1px solid #2b3a55; font-family: system-ui, -apple-system, \"Segoe UI\", sans-serif; font-weight: 600; text-decoration: none; transition: background-color 0.15s ease-out, color 0.15s ease-out; } .ds-button-secondary { background: transparent; color: #2b3a55; } .ds-button-secondary:hover { background: #fffdf9; color: #223148; } .ds-button-secondary:active { background: #fffdf9; color: #223148; } .ds-button-secondary:focus-visible { outline: 2px solid #2b3a55; outline-offset: 3px; border-radius: 2px; }"
+    },
+    {
+      "name": "Mechanism Strip",
+      "kind": "custom",
+      "description": "Полоса механизма делегирования из шести шагов на лендинге.",
+      "html": "<ol class=\"ds-mechanism\"><li class=\"ds-mechanism-item\">Lead CLI</li><li class=\"ds-mechanism-item\">MCP bridge</li><li class=\"ds-mechanism-item\">Peer agent</li><li class=\"ds-mechanism-item\">Git worktree</li><li class=\"ds-mechanism-item\">Acceptance run by the bridge</li><li class=\"ds-mechanism-item\">Lead verdict recorded</li></ol>",
+      "css": ".ds-mechanism { list-style: none; display: flex; align-items: stretch; gap: 26px; margin: 0 0 16px; padding: 0; font-family: system-ui, -apple-system, \"Segoe UI\", sans-serif; } .ds-mechanism-item { flex: 1 1 0; background: #fffdf9; border: 1px solid #2b3a55; border-radius: 8px; padding: 12px 14px; font-size: 15px; line-height: 1.4; color: #2b3a55; font-weight: 600; display: flex; align-items: center; position: relative; } .ds-mechanism-item:not(:last-child)::after { content: \"→\"; position: absolute; top: 50%; right: -20px; transform: translateY(-50%); color: #46586c; font-weight: 400; }"
+    },
+    {
+      "name": "Terminal Block",
+      "kind": "custom",
+      "description": "Терминальный блок с командами регистрации MCP на тёмном сланцевом фоне.",
+      "html": "<pre class=\"ds-terminal-block\"><code>codex mcp add --env AGENT_ORCHESTRATOR_HOST=codex local-agents -- python3 \"$PWD/src/agent_orchestrator.py\"</code></pre>",
+      "css": ".ds-terminal-block { background: #2b3a55; color: #faf7f2; border-radius: 8px; padding: 16px 20px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13.5px; line-height: 1.55; margin: 0 0 16px; } .ds-terminal-block code { font-family: ui-monospace, \"Cascadia Mono\", Consolas, monospace; font-size: 0.92em; }"
+    },
+    {
+      "name": "Top Navigation",
+      "kind": "nav",
+      "description": "Верхняя панель лендинга с маркой Agent Orchestrator и ссылками разделов.",
+      "html": "<header class=\"ds-topbar\"><div class=\"ds-topbar-inner\"><a class=\"ds-brand\" href=\"./\">Agent Orchestrator</a><nav class=\"ds-topnav\" aria-label=\"Site\"><a class=\"ds-topnav-link\" href=\"#quick-start\">Quick start</a><a class=\"ds-topnav-link\" href=\"#features\">What it does</a><a class=\"ds-topnav-link\" href=\"#evidence\">Evidence</a><a class=\"ds-topnav-link\" href=\"https://github.com/aa-blinov/agent-orchestrator\">GitHub</a></nav></div></header>",
+      "css": ".ds-topbar { border-bottom: 1px solid #d3dae2; font-family: system-ui, -apple-system, \"Segoe UI\", sans-serif; } .ds-topbar-inner { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-top: 16px; padding-bottom: 16px; } .ds-brand { font-weight: 700; color: #2b3a55; text-decoration: none; letter-spacing: -0.01em; } .ds-topnav { display: flex; align-items: center; gap: 20px; flex-wrap: wrap; } .ds-topnav-link { text-decoration: none; font-size: 15px; color: #2b3a55; } .ds-topnav-link:hover { color: #223148; text-decoration: underline; } .ds-brand:focus-visible, .ds-topnav-link:focus-visible { outline: 2px solid #2b3a55; outline-offset: 3px; border-radius: 2px; }"
+    },
+    {
+      "name": "Language Switch",
+      "kind": "chip",
+      "description": "Переключатель языка EN/RU в верхней панели; текущий язык залит сланцевым.",
+      "html": "<span class=\"ds-lang-switch\" role=\"group\" aria-label=\"Language\"><a class=\"ds-lang-switch-link\" href=\"./\" hreflang=\"en\" aria-current=\"page\">EN</a><a class=\"ds-lang-switch-link\" href=\"ru/\" hreflang=\"ru\">RU</a></span>",
+      "css": ".ds-lang-switch { display: inline-flex; border: 1px solid #2b3a55; border-radius: 999px; overflow: hidden; font-family: system-ui, -apple-system, \"Segoe UI\", sans-serif; } .ds-lang-switch-link { padding: 2px 12px; font-size: 14px; color: #2b3a55; text-decoration: none; } .ds-lang-switch-link[aria-current=\"page\"] { background: #2b3a55; color: #faf7f2; text-decoration: none; } .ds-lang-switch-link:hover { color: #223148; } .ds-lang-switch-link:focus-visible { outline: 2px solid #2b3a55; outline-offset: 3px; border-radius: 2px; }"
+    },
+    {
+      "name": "Inline Code",
+      "kind": "chip",
+      "description": "Встроенный код в абзацах лендинга: светлая плашка с рамкой.",
+      "html": "<p class=\"ds-text\">On Windows, pass an absolute path to <code class=\"ds-inline-code\">src/agent_orchestrator.py</code> instead of <code class=\"ds-inline-code\">$PWD</code>.</p>",
+      "css": ".ds-text { font-family: system-ui, -apple-system, \"Segoe UI\", sans-serif; color: #223148; } .ds-inline-code { font-family: ui-monospace, \"Cascadia Mono\", Consolas, monospace; font-size: 0.92em; background: #fffdf9; border: 1px solid #d3dae2; border-radius: 4px; padding: 1px 6px; }"
+    }
+  ],
   "narrative": {
     "northStar": "",
-    "overview": "",
-    "keyCharacteristics": [],
-    "rules": [],
-    "dos": [],
-    "donts": []
+    "overview": "В проекте нет графического интерфейса. Пользовательский интерфейс представляет собой терминальный диалог с выбранной программой и структурированные ответы MCP-инструментов. Вывод остаётся обычным текстом, коротким и читаемым экранным диктором.",
+    "keyCharacteristics": [
+      "Обычный текст с названием агента и кодом завершения.",
+      "Нет декоративного оформления терминала в мосте.",
+      "Ошибки называют сбой и по возможности сохраняют сведения о рабочей копии."
+    ],
+    "rules": [
+      {
+        "name": "Вывод: это данные",
+        "body": "Ответы инструмента должны оставаться читаемыми без цвета, анимации и оформления терминала.",
+        "section": "colors"
+      }
+    ],
+    "dos": [
+      "Do указывай агента и код завершения.",
+      "Do оставляй стандартный вывод протоколу, диагностику передавай в ответах инструментов."
+    ],
+    "donts": [
+      "Don't добавляй декоративные ANSI-цвета или индикаторы в стандартный вывод MCP.",
+      "Don't называй рабочую копию границей безопасности."
+    ]
   }
 }
