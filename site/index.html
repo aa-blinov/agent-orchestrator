@@ -14,6 +14,7 @@
     <nav class="topnav" aria-label="Site">
       <a href="#quick-start">Quick start</a>
       <a href="#features">What it does</a>
+      <a href="#evidence">Evidence</a>
       <a href="https://github.com/aa-blinov/agent-orchestrator">GitHub</a>
       <span class="lang-switch" role="group" aria-label="Language">
         <a href="./" hreflang="en" aria-current="page">EN</a><a href="ru/" hreflang="ru">RU</a>
@@ -79,6 +80,19 @@ opencode mcp add local-agents --global --env AGENT_ORCHESTRATOR_HOST=opencode --
       <h3>Native logins, no credentials in the bridge</h3>
       <p>The bridge starts the installed CLIs and passes a model only when a profile or role preference selects one. It does not read, copy, or store provider credentials, and it uses only the Python standard library.</p>
     </div>
+  </section>
+
+  <section id="evidence">
+    <h2>Evidence behind the defaults</h2>
+    <p>The routing defaults above are not taste. Each one follows a measured result:</p>
+    <ul>
+      <li><strong>Acceptance by execution, not self-review.</strong> <a href="https://arxiv.org/abs/2406.01297">Kamoi et al.</a> find no successful prompted self-correction outside curated tasks, while reliable external feedback such as tests and oracles works; <a href="https://arxiv.org/abs/2310.01798">Huang et al.</a> show intrinsic self-correction can degrade reasoning. In the MAST study's 1,642 annotated traces, task-verification failures made up 23.5% of failures (<a href="https://arxiv.org/abs/2503.13657">Cemri et al.</a>). Hence acceptance runs in the bridge.</li>
+      <li><strong>One implementer by default.</strong> Across 260 budget-standardized configurations, <a href="https://arxiv.org/abs/2512.08296">Kim et al.</a> measured multi-agent setups averaging −0.3% against a single agent, with gains concentrated in decomposable work and losses on sequential tasks. Implementation here runs sequentially against one shared worktree and context, so extra agents are added only when risk warrants it.</li>
+      <li><strong>Consultation only when views can change the decision.</strong> <code>consult_agents</code> replicates one decision question across independent agents. Anthropic's <a href="https://www.anthropic.com/engineering/multi-agent-research-system">multi-agent research system</a> shows the cost side of that pattern: a 90.2% internal-eval gain while spending about 15× the chat tokens, breadth bought with budget. Reserve the tool for high-stakes or genuinely uncertain decisions.</li>
+      <li><strong>Second opinions are correlated.</strong> <a href="https://arxiv.org/abs/2506.07962">Kim et al.</a> found, across more than 350 models, errors coinciding in 60% of cases where two models both err, more strongly for larger models. Opinions are input to the lead, never a substitute for executed acceptance.</li>
+      <li><strong>A small hard budget.</strong> The most frequent MAST failure modes are step repetition (15.7%) and unaware termination conditions (12.4%) (<a href="https://arxiv.org/abs/2503.13657">Cemri et al.</a>). The four-launch, three-peer cap per <code>task_id</code> bounds wasted launches and cost when such failures occur; it does not detect them mid-run.</li>
+      <li><strong>A ledger of outcomes.</strong> Executed acceptance yields a checkable result instead of the lead's own claim (<a href="https://arxiv.org/abs/2406.01297">Kamoi et al.</a> on external feedback), and <a href="https://www.anthropic.com/engineering/multi-agent-research-system">Anthropic</a> evaluates agents by final state rather than by step-by-step fidelity. Recording acceptance, diff hash, and the lead's verdict makes defaults auditable after the fact.</li>
+    </ul>
   </section>
 
   <section id="limits">
