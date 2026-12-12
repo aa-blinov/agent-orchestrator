@@ -55,10 +55,12 @@ Restart the CLIs after registering. Whichever one you launch is the lead for tha
 
 - **`agent_catalog`** lists available command-line agents, preferred models, and model profiles.
 - **Default routing rule:** one lead and one implementer. The lead reviews the diff and runs checks. Add an independent reviewer only when risk warrants it; ask for research only when an unresolved question could change the plan. Retry only after a failed call or a concrete finding.
-- **Chat limit:** `delegate_agent` and `consult_agents` require the same `session_id` for the whole chat. The bridge allows at most four agent CLI launches and three distinct peer agents in that chat; a parallel consultation consumes one launch per agent. Rejected calls start no agents. Use a separate `task_id` for usage reports. The session ID is supplied by the lead because MCP does not provide a standard chat identifier to local servers.
+- **Task budget:** `delegate_agent` and `consult_agents` require a stable `task_id` for one logical task and the same `session_id` for the whole chat. The bridge allows at most four agent CLI launches and three distinct peer agents per `task_id`; a parallel consultation consumes one launch per agent. Rejected calls start no agents. Start a new `task_id` for a new task in the same chat. The session ID is supplied by the lead because MCP does not provide a standard chat identifier to local servers; the bridge records it on each call but cannot authenticate it.
 - **`consult_agents`** asks two or three different agents for independent read-only opinions in parallel. Use it only when comparing independent views can materially change a high-stakes or uncertain decision; it replaces a single research call.
 - **`delegate_agent`** runs one agent in research mode or implementation mode. Implementation starts from the repository's current `HEAD` in a new Git worktree; optionally select a model profile. OpenCode delegates use a private server so the shared background server cannot redirect work into the lead session's project directory.
-- **Token usage** is recorded locally after each agent call, separately from its response. Use `usage_report` to inspect recent tasks or calls for a `task_id`. Pass the same `task_id` to group several agent calls into one task. Totals are per agent and requested model, never combined across agents. Missing counts are marked as unavailable; prompts are not stored and the bridge does not estimate counts or convert them to money.
+- **Machine acceptance:** for implementation mode, fix `acceptance_commands` (argv arrays, no shell) before delegating. After the agent finishes, the bridge runs them itself in the worktree root, stops at the first failure, and marks the call as an error if acceptance fails. Acceptance is skipped when the agent itself failed, and reported as not run when no commands were supplied — the lead's own reading of the diff is not a substitute the bridge will silently accept as a pass.
+- **Outcomes:** each call's record keeps its `session_id`, profile, base commit, diff hash, acceptance status with per-command exit codes and durations (command output is returned to the lead but not stored), and the lead's verdict. After reviewing and integrating (or rejecting) a diff, the lead records it with **`record_outcome`** (`accepted`, `rejected`, or `needs_rework`); this launches no agent and consumes no budget.
+- **Token usage** is recorded locally after each agent call, separately from its response, together with the outcomes above. Use `usage_report` to inspect recent tasks or calls for a `task_id`, including acceptance and verdict summaries. Pass the same `task_id` to group several agent calls into one task. Totals are per agent and requested model, never combined across agents. Missing counts are marked as unavailable; prompts and agent responses are not stored and the bridge does not estimate counts or convert them to money.
 - **Review before integration.** The bridge returns the worktree path, branch, changed files, summary, diff, and the agent's response. It does not merge or push.
 - **Use existing logins.** The bridge starts the installed CLIs; it does not request, read, or store provider credentials itself.
 
@@ -118,6 +120,8 @@ The bridge searches `PATH` for configured executables. Override built-in paths w
 | Implementation timeout | 7200 seconds | One implementation call. |
 | Returned agent output | 18,000 characters | The tail of each CLI response. |
 | Consultation agents | 3 | Maximum parallel opinions. |
+| Acceptance commands | 5 commands, 32 argv entries each | Machine checks run by the bridge after implementation. |
+| Acceptance timeout | 900 seconds per command | Maximum runtime of one acceptance command. |
 
 ## How it works
 

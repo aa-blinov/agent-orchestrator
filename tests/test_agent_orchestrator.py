@@ -4,6 +4,8 @@ import io
 import json
 import os
 import sqlite3
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -485,6 +487,187 @@ class ProcessCancellationTests(unittest.TestCase):
             [call.args for call in kill_mock.call_args_list],
             [(12345, bridge.signal.SIGTERM), (12345, bridge.signal.SIGKILL)],
         )
+
+
+class AcceptanceTests(unittest.TestCase):
+    def test_validate_acceptance_requires_argv_lists(self):
+        self.assertEqual(bridge.validate_acceptance(None), [])
+        self.assertEqual(bridge.validate_acceptance([["python", "-m", "unittest"]]), [["python", "-m", "unittest"]])
+        with self.assertRaisesRegex(ValueError, "acceptance_commands"):
+            bridge.validate_acceptance("python -m unittest")
+        with self.assertRaisesRegex(ValueError, "argv"):
+            bridge.validate_acceptance([["python"] * 40])
+        with self.assertRaisesRegex(ValueError, "argv"):
+            bridge.validate_acceptance([[]])
+        with self.assertRaisesRegex(ValueError, "acceptance_timeout"):
+            bridge.validate_acceptance_timeout(0)
+        with self.assertRaisesRegex(ValueError, "acceptance_timeout"):
+            bridge.validate_acceptance_timeout(True)
+
+    def test_run_acceptance_stops_at_first_failure(self):
+        ok = [sys.executable, "-c", "print('ok')"]
+        fail = [sys.executable, "-c", "import sys; sys.exit(3)"]
+        with tempfile.TemporaryDirectory() as directory:
+            records, passed, output = bridge.run_acceptance_commands(directory, [ok, fail, ok], 30)
+        self.assertFalse(passed)
+        self.assertEqual([record["exit_code"] for record in records], [0, 3, None])
+        self.assertTrue(records[2]["skipped"])
+        self.assertIn("ok", output)
+
+    def test_run_acceptance_timeout_is_a_failure(self):
+        sleep = [sys.executable, "-c", "import time; time.sleep(30)"]
+        with tempfile.TemporaryDirectory() as directory:
+            records, passed, _output = bridge.run_acceptance_commands(directory, [sleep], 1)
+        self.assertFalse(passed)
+        self.assertEqual(records[0]["exit_code"], 124)
+        self.assertTrue(records[0]["timed_out"])
+
+    def test_tools_advertise_acceptance_and_outcome(self):
+        tools = {item["name"]: item for item in bridge.tools_for_host()}
+        self.assertIn("record_outcome", tools)
+        self.assertEqual(tools["record_outcome"]["inputSchema"]["required"], ["task_id", "verdict"])
+        delegate = tools["delegate_agent"]["inputSchema"]["properties"]
+        self.assertIn("acceptance_commands", delegate)
+        self.assertIn("acceptance_timeout", delegate)
+
+    def test_research_mode_rejects_acceptance_commands(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with mock.patch.object(bridge, "HOME", os.path.realpath(directory)):
+                with self.assertRaisesRegex(ValueError, "only to implement"):
+                    bridge.call_tool("delegate_agent", {
+                        "task": "look", "cwd": directory, "agent": "agy", "mode": "research",
+                        "task_id": "task-research", "session_id": "chat-research",
+                        "acceptance_commands": [["python", "-m", "unittest"]]})
+
+
+class ImplementAcceptanceTests(unittest.TestCase):
+    def make_repo(self, home):
+        repo = os.path.join(home, "repo")
+        os.makedirs(repo)
+        for args in (["init"], ["config", "user.email", "test@example.invalid"],
+                     ["config", "user.name", "Test"], ["config", "commit.gpgsign", "false"]):
+            subprocess.run(["git", "-C", repo] + args, check=True, stdout=subprocess.DEVNULL)
+        with open(os.path.join(repo, "seed.txt"), "w", encoding="utf-8") as output:
+            output.write("seed\n")
+        subprocess.run(["git", "-C", repo, "add", "."], check=True)
+        subprocess.run(["git", "-C", repo, "commit", "-q", "-m", "seed"], check=True)
+        return repo
+
+    def fake_execute(self, *args, **kwargs):
+        cwd = args[3]
+        with open(os.path.join(cwd, "result.txt"), "w", encoding="utf-8") as output:
+            output.write("done\n")
+        return 0, "implemented", False, {"input_tokens": 5}, True
+
+    def test_implement_runs_acceptance_and_records_outcome(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = os.path.realpath(directory)
+            repo = self.make_repo(home)
+            usage_path = os.path.join(home, "usage.sqlite3")
+            head = subprocess.run(["git", "-C", repo, "rev-parse", "HEAD"],
+                                  check=True, capture_output=True, text=True).stdout.strip()
+            check = [sys.executable, "-c",
+                     "import pathlib; assert pathlib.Path('result.txt').read_text().strip() == 'done'"]
+            with mock.patch.object(bridge, "HOME", home), \
+                    mock.patch.object(bridge, "USAGE_DB", usage_path), \
+                    mock.patch.object(bridge, "execute", side_effect=self.fake_execute):
+                report, okay = bridge.implement(
+                    "codex", "make result.txt", repo, None, "task-acc", "chat-acc",
+                    acceptance_commands=[check], acceptance_timeout=60)
+                self.assertTrue(okay)
+                self.assertIn("Acceptance: passed (1 commands)", report)
+                self.assertIn("result.txt", report)
+                with contextlib.closing(sqlite3.connect(usage_path)) as database:
+                    database.row_factory = sqlite3.Row
+                    row = database.execute(
+                        "SELECT * FROM agent_calls WHERE task_id = 'task-acc'").fetchone()
+                self.assertEqual(row["acceptance_status"], "passed")
+                self.assertEqual(row["session_id"], "chat-acc")
+                self.assertEqual(row["profile"], "native")
+                self.assertEqual(row["base_commit"], head)
+                self.assertEqual(len(row["diff_hash"]), 64)
+                records = json.loads(row["acceptance_json"])
+                self.assertEqual(records[0]["exit_code"], 0)
+                self.assertEqual(records[0]["argv"], check)
+                recorded = bridge.record_outcome(
+                    {"task_id": "task-acc", "verdict": "accepted", "session_id": "chat-acc"})
+                self.assertIn("accepted", recorded)
+                detail = bridge.usage_report({"task_id": "task-acc"})
+            self.assertIn("verdict accepted", detail)
+            self.assertIn("acceptance passed 1/1 run", detail)
+            self.assertIn("verdicts accepted=1", detail)
+
+    def test_failed_acceptance_marks_implementation_as_error(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = os.path.realpath(directory)
+            repo = self.make_repo(home)
+            usage_path = os.path.join(home, "usage.sqlite3")
+            fail = [sys.executable, "-c", "import sys; sys.exit(3)"]
+            with mock.patch.object(bridge, "HOME", home), \
+                    mock.patch.object(bridge, "USAGE_DB", usage_path), \
+                    mock.patch.object(bridge, "execute", side_effect=self.fake_execute):
+                result = bridge.call_tool("delegate_agent", {
+                    "task": "make result.txt", "cwd": repo, "agent": "codex", "mode": "implement",
+                    "task_id": "task-fail", "session_id": "chat-fail",
+                    "acceptance_commands": [fail], "acceptance_timeout": 60})
+                with contextlib.closing(sqlite3.connect(usage_path)) as database:
+                    status = database.execute(
+                        "SELECT acceptance_status FROM agent_calls WHERE task_id = 'task-fail'").fetchone()[0]
+            self.assertTrue(result["isError"])
+            self.assertIn("Acceptance: failed", result["content"][0]["text"])
+            self.assertEqual(status, "failed")
+
+    def test_implement_without_acceptance_reports_not_run(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = os.path.realpath(directory)
+            repo = self.make_repo(home)
+            with mock.patch.object(bridge, "HOME", home), \
+                    mock.patch.object(bridge, "USAGE_DB", os.path.join(home, "usage.sqlite3")), \
+                    mock.patch.object(bridge, "execute", side_effect=self.fake_execute):
+                report, okay = bridge.implement("codex", "make result.txt", repo, None, "task-plain", "chat-plain")
+            self.assertTrue(okay)
+            self.assertIn("Acceptance: not run (no acceptance_commands were supplied)", report)
+
+
+class OutcomeMigrationTests(unittest.TestCase):
+    def test_old_usage_database_gains_outcome_columns(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "usage.sqlite3")
+            with contextlib.closing(sqlite3.connect(path)) as database, database:
+                database.execute("""CREATE TABLE agent_calls (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL, agent TEXT NOT NULL,
+                    model TEXT NOT NULL, mode TEXT NOT NULL, created_at TEXT NOT NULL,
+                    exit_code INTEGER NOT NULL, timed_out INTEGER NOT NULL, duration_seconds REAL NOT NULL,
+                    usage_reported INTEGER NOT NULL, input_tokens INTEGER, output_tokens INTEGER,
+                    cached_input_tokens INTEGER, cache_write_tokens INTEGER, reasoning_tokens INTEGER,
+                    total_tokens INTEGER)""")
+                database.execute(
+                    "INSERT INTO agent_calls (task_id, agent, model, mode, created_at, exit_code, timed_out,"
+                    " duration_seconds, usage_reported, input_tokens) VALUES"
+                    " ('task-old', 'codex', 'gpt-a', 'implement', '2026-01-01T00:00:00Z', 0, 0, 1.0, 1, 10)")
+            with mock.patch.object(bridge, "USAGE_DB", path):
+                bridge.store_usage("task-old", "codex", "gpt-a", "implement", 0, False, 1.0, {"input_tokens": 20},
+                                   session_id="chat-old", profile="native",
+                                   acceptance_status="passed", acceptance=[{"argv": ["python"], "exit_code": 0}])
+                detail = bridge.usage_report({"task_id": "task-old"})
+                bridge.record_outcome({"task_id": "task-old", "verdict": "needs_rework"})
+                detail = bridge.usage_report({"task_id": "task-old"})
+            with contextlib.closing(sqlite3.connect(path)) as database:
+                columns = {row[1] for row in database.execute("PRAGMA table_info(agent_calls)")}
+            self.assertTrue({"session_id", "profile", "base_commit", "diff_hash",
+                             "acceptance_status", "acceptance_json", "verdict"} <= columns)
+            self.assertIn("acceptance passed", detail)
+            self.assertIn("verdict needs_rework", detail)
+
+    def test_record_outcome_requires_an_implementation_call(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "usage.sqlite3")
+            with mock.patch.object(bridge, "USAGE_DB", path):
+                bridge.store_usage("task-research", "agy", "model-x", "research", 0, False, 1.0, {})
+                with self.assertRaisesRegex(ValueError, "No implementation call"):
+                    bridge.record_outcome({"task_id": "task-research", "verdict": "accepted"})
+                with self.assertRaisesRegex(ValueError, "verdict must be"):
+                    bridge.record_outcome({"task_id": "task-research", "verdict": "maybe"})
 
 
 if __name__ == "__main__":

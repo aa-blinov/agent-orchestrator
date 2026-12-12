@@ -4,6 +4,7 @@ from collections import deque
 import concurrent.futures
 import contextlib
 import copy
+import hashlib
 import json
 import os
 import re
@@ -24,6 +25,11 @@ DELEGATE_TIMEOUT = 7200
 CONSULT_TIMEOUT = 7200
 SHUTDOWN_GRACE_SECONDS = 5.0
 MAX_CONSULTANTS = 3
+ACCEPTANCE_TIMEOUT = 900
+MAX_ACCEPTANCE_COMMANDS = 5
+MAX_ACCEPTANCE_ARGV = 32
+MAX_ACCEPTANCE_OUTPUT = 8000
+OUTCOME_VERDICTS = ("accepted", "rejected", "needs_rework")
 DEFAULT_MAX_SESSION_CALLS = 4
 DEFAULT_MAX_SESSION_PEERS = 3
 MAX_SESSION_AGENT_CALLS = DEFAULT_MAX_SESSION_CALLS
@@ -252,43 +258,138 @@ def reserve_agent_calls(task_id, agents, path=None):
         database.commit()
     os.chmod(path, 0o600)
 
-def store_usage(task_id, agent, model, mode, exit_code, timed_out, duration, usage, path=None):
-    """Сохраняет только метаданные вызова и сообщённые CLI счётчики; текст задачи не сохраняется."""
+USAGE_EXTRA_COLUMNS = {
+    "session_id": "TEXT",
+    "profile": "TEXT",
+    "base_commit": "TEXT",
+    "diff_hash": "TEXT",
+    "acceptance_status": "TEXT",
+    "acceptance_json": "TEXT",
+    "verdict": "TEXT",
+}
+
+
+def ensure_usage_columns(database):
+    """Создаёт журнал вызовов и добавляет колонки исходов в существующие базы.
+
+    Колонки добавляются по одной только если их ещё нет: журнал пишется потоком
+    долгих вызовов, и миграция обязана быть идемпотентной на старых базах.
+    """
+    database.execute("""CREATE TABLE IF NOT EXISTS agent_calls (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        task_id TEXT NOT NULL,
+        agent TEXT NOT NULL,
+        model TEXT NOT NULL,
+        mode TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        exit_code INTEGER NOT NULL,
+        timed_out INTEGER NOT NULL,
+        duration_seconds REAL NOT NULL,
+        usage_reported INTEGER NOT NULL,
+        input_tokens INTEGER,
+        output_tokens INTEGER,
+        cached_input_tokens INTEGER,
+        cache_write_tokens INTEGER,
+        reasoning_tokens INTEGER,
+        total_tokens INTEGER,
+        session_id TEXT,
+        profile TEXT,
+        base_commit TEXT,
+        diff_hash TEXT,
+        acceptance_status TEXT,
+        acceptance_json TEXT,
+        verdict TEXT
+    )""")
+    existing = {row[1] for row in database.execute("PRAGMA table_info(agent_calls)")}
+    for name, declaration in USAGE_EXTRA_COLUMNS.items():
+        if name not in existing:
+            database.execute("ALTER TABLE agent_calls ADD COLUMN {} {}".format(name, declaration))
+    database.execute("CREATE INDEX IF NOT EXISTS idx_agent_calls_task_id ON agent_calls(task_id)")
+
+
+def store_usage(task_id, agent, model, mode, exit_code, timed_out, duration, usage, path=None,
+                session_id=None, profile=None, base_commit=None, diff_hash=None,
+                acceptance_status=None, acceptance=None, verdict=None):
+    """Сохраняет только метаданные вызова и сообщённые CLI счётчики; текст задачи не сохраняется.
+
+    Рядом с затратами пишутся исходы: машинная приёмка (команды и их коды, без
+    вывода команд), хэш diff и вердикт ведущего. Без исходов журнал умел
+    оптимизировать только дешёвость и не мог ничего сказать о качестве.
+    Возвращает id записанной строки.
+    """
     path = path or USAGE_DB
     os.makedirs(os.path.dirname(path), exist_ok=True)
     values = usage or {}
     with open_db(path) as database, database:
-        database.execute("""CREATE TABLE IF NOT EXISTS agent_calls (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            task_id TEXT NOT NULL,
-            agent TEXT NOT NULL,
-            model TEXT NOT NULL,
-            mode TEXT NOT NULL,
-            created_at TEXT NOT NULL,
-            exit_code INTEGER NOT NULL,
-            timed_out INTEGER NOT NULL,
-            duration_seconds REAL NOT NULL,
-            usage_reported INTEGER NOT NULL,
-            input_tokens INTEGER,
-            output_tokens INTEGER,
-            cached_input_tokens INTEGER,
-            cache_write_tokens INTEGER,
-            reasoning_tokens INTEGER,
-            total_tokens INTEGER
-        )""")
-        database.execute("CREATE INDEX IF NOT EXISTS idx_agent_calls_task_id ON agent_calls(task_id)")
-        database.execute("""INSERT INTO agent_calls (
+        ensure_usage_columns(database)
+        cursor = database.execute("""INSERT INTO agent_calls (
             task_id, agent, model, mode, created_at, exit_code, timed_out, duration_seconds,
             usage_reported, input_tokens, output_tokens, cached_input_tokens,
-            cache_write_tokens, reasoning_tokens, total_tokens
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""", (
+            cache_write_tokens, reasoning_tokens, total_tokens,
+            session_id, profile, base_commit, diff_hash, acceptance_status, acceptance_json, verdict
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""", (
             task_id, agent, model, mode, time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             int(exit_code), int(timed_out), round(duration, 3), int(bool(usage)),
             values.get("input_tokens"), values.get("output_tokens"),
             values.get("cached_input_tokens"), values.get("cache_write_tokens"),
             values.get("reasoning_tokens"), values.get("total_tokens"),
+            session_id, profile, base_commit, diff_hash, acceptance_status,
+            json.dumps(acceptance) if acceptance is not None else None, verdict,
         ))
+        row_id = cursor.lastrowid
     os.chmod(path, 0o600)
+    return row_id
+
+
+def record_outcome(args, path=None):
+    """Записывает вердикт ведущего по последней реализации задачи.
+
+    Вердикт ставит ведущий после проверки diff и интеграции; мост не может
+    узнать его сам, но обязан хранить, иначе исходы неотличимы от попыток.
+    """
+    if not isinstance(args, dict):
+        raise ValueError("arguments must be an object")
+    task_id = required_task_id(args)
+    verdict = args.get("verdict")
+    if verdict not in OUTCOME_VERDICTS:
+        raise ValueError("verdict must be one of: {}".format(", ".join(OUTCOME_VERDICTS)))
+    session_id = resolve_task_id(args["session_id"]) if args.get("session_id") else None
+    path = path or USAGE_DB
+    if not os.path.isfile(path):
+        raise ValueError("No usage records found for task_id {}".format(task_id))
+    with open_db(path) as database, database:
+        ensure_usage_columns(database)
+        row = database.execute(
+            "SELECT id, session_id FROM agent_calls WHERE task_id = ? AND mode = 'implement' ORDER BY id DESC LIMIT 1",
+            (task_id,)).fetchone()
+        if not row:
+            raise ValueError("No implementation call found for task_id {}".format(task_id))
+        if session_id and row[1] and row[1] != session_id:
+            raise ValueError("session_id does not match the session recorded for task_id {}".format(task_id))
+        database.execute("UPDATE agent_calls SET verdict = ? WHERE id = ?", (verdict, row[0]))
+    os.chmod(path, 0o600)
+    return "Outcome recorded for task_id {}: verdict {}.".format(task_id, verdict)
+
+
+def outcome_summary(rows):
+    """Сворачивает приёмку и вердикты строк в одну строку; пусто, если исходов нет."""
+    parts = []
+    statuses = [row["acceptance_status"] for row in rows if row["acceptance_status"]]
+    run = [status for status in statuses if status in ("passed", "failed")]
+    if run:
+        parts.append("acceptance passed {}/{} run".format(run.count("passed"), len(run)))
+    if statuses.count("not_run"):
+        parts.append("acceptance not_run {}".format(statuses.count("not_run")))
+    if statuses.count("skipped"):
+        parts.append("acceptance skipped {}".format(statuses.count("skipped")))
+    verdicts = {}
+    for row in rows:
+        if row["verdict"]:
+            verdicts[row["verdict"]] = verdicts.get(row["verdict"], 0) + 1
+    if verdicts:
+        parts.append("verdicts " + ", ".join(
+            "{}={}".format(name, verdicts[name]) for name in OUTCOME_VERDICTS if name in verdicts))
+    return "; ".join(parts)
 
 def agent_binary(agent):
     """Находит CLI по переопределению или в текущем PATH."""
@@ -327,10 +428,15 @@ def tools_for_host():
     limit_phrase = session_limit_phrase()
     tools = [
         tool("agent_catalog", "Show available coding agents, preferred models, and model profiles.", {}, []),
-        tool("usage_report", "Read locally stored token usage by task and agent. Pass task_id to group usage for one task, or session_id to inspect the per-chat agent-call budget.",
+        tool("usage_report", "Read locally stored token usage and outcomes by task and agent. Pass task_id to group usage for one task, or session_id to inspect the per-chat agent-call budget.",
              {"task_id": {"type": "string", "description": "Optional task group identifier; omitted lists recent task groups."},
               "session_id": {"type": "string", "description": "Optional chat identifier; shows reserved calls out of the session budget."},
               "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 20}}, []),
+        tool("record_outcome", "Запиши вердикт по последней реализации для task_id после проверки diff и интеграции: accepted, rejected или needs_rework. Вызов не запускает агентов и не расходует бюджет.",
+             {"task_id": {"type": "string", "description": "Задача, чья последняя реализация получила вердикт."},
+              "verdict": {"type": "string", "enum": list(OUTCOME_VERDICTS)},
+              "session_id": {"type": "string", "description": "Необязательно: идентификатор чата, если он записан для этой задачи."}},
+             ["task_id", "verdict"]),
     ]
     if len(names) >= 2:
         tools.append(tool(
@@ -341,8 +447,8 @@ def tools_for_host():
     if names:
         tools.append(tool(
             "delegate_agent",
-            "Передай одному установленному агенту ограниченную задачу. Обычно достаточно одного исполнителя: ведущий сам проверяет изменения и запускает проверки. Режим research используй для одного независимого мнения или проверки, если этого требует риск. Добавляй помощника только ради отдельного нерешённого вопроса; повторяй вызов лишь после сбоя или конкретного замечания. Жёсткий лимит на одну задачу (task_id) общий с consult_agents: {}. Повторяй один task_id в рамках одной задачи и создавай новый task_id для следующей задачи в чате. Превышение лимита отклоняется до запуска. Режим implement создаёт отдельную ветку и рабочую копию Git, возвращает diff и не объединяет и не отправляет изменения.".format(limit_phrase),
-            {"agent": {"type": "string", "enum": names}, "task": {"type": "string"}, "cwd": {"type": "string"}, "mode": {"type": "string", "enum": ["research", "implement"]}, "profile": profile, "task_id": {"type": "string", "description": "Обязательный постоянный идентификатор одной задачи. Лимит на задачу: {}.".format(limit_phrase)}, "session_id": {"type": "string", "description": "Обязательный идентификатор чата."}},
+            "Передай одному установленному агенту ограниченную задачу. Обычно достаточно одного исполнителя: ведущий сам проверяет изменения и запускает проверки. Режим research используй для одного независимого мнения или проверки, если этого требует риск. Добавляй помощника только ради отдельного нерешённого вопроса; повторяй вызов лишь после сбоя или конкретного замечания. Жёсткий лимит на одну задачу (task_id) общий с consult_agents: {}. Повторяй один task_id в рамках одной задачи и создавай новый task_id для следующей задачи в чате. Превышение лимита отклоняется до запуска. Режим implement создаёт отдельную ветку и рабочую копию Git, возвращает diff и не объединяет и не отправляет изменения. Для implement фиксируй acceptance_commands до делегирования: мост сам запустит их в рабочей копии после работы исполнителя и запишет результат; провал приёмки помечает вызов ошибкой. После проверки diff запиши вердикт через record_outcome.".format(limit_phrase),
+            {"agent": {"type": "string", "enum": names}, "task": {"type": "string"}, "cwd": {"type": "string"}, "mode": {"type": "string", "enum": ["research", "implement"]}, "profile": profile, "task_id": {"type": "string", "description": "Обязательный постоянный идентификатор одной задачи. Лимит на задачу: {}.".format(limit_phrase)}, "session_id": {"type": "string", "description": "Обязательный идентификатор чата."}, "acceptance_commands": {"type": "array", "items": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": MAX_ACCEPTANCE_ARGV}, "maxItems": MAX_ACCEPTANCE_COMMANDS, "description": "Только implement: массивы argv без оболочки, например [[\"python3\", \"-m\", \"unittest\", \"discover\", \"-s\", \"tests\"]]. Мост запускает их по порядку в корне рабочей копии и останавливается на первой неудаче."}, "acceptance_timeout": {"type": "integer", "minimum": 1, "maximum": 3600, "default": ACCEPTANCE_TIMEOUT, "description": "Тайм-аут одной команды приёмки в секундах."}},
             ["agent", "task", "cwd", "mode", "task_id", "session_id"]))
     return tools
 
@@ -380,6 +486,79 @@ def validate_args(args, task_required=True):
     if not os.path.isdir(path):
         raise ValueError("cwd must be an existing folder")
     return task, path
+
+
+def validate_acceptance(value):
+    """Проверяет команды приёмки: список argv-массивов, без оболочки.
+
+    Команды задаёт ведущий до делегирования, а исполняет мост. argv вместо
+    строки исключает трактовку метасимволов оболочки и одинаково работает
+    на разных платформах; ведущий при этом не может подменить проверку
+    после того, как увидел diff.
+    """
+    if value is None:
+        return []
+    if not isinstance(value, list) or not value or len(value) > MAX_ACCEPTANCE_COMMANDS:
+        raise ValueError("acceptance_commands must be a list of at most {} commands".format(MAX_ACCEPTANCE_COMMANDS))
+    commands = []
+    for command in value:
+        if (not isinstance(command, (list, tuple)) or not command or len(command) > MAX_ACCEPTANCE_ARGV
+                or any(not isinstance(part, str) or not part or len(part) > 500 for part in command)):
+            raise ValueError("each acceptance command must be an argv list of 1-{} non-empty strings".format(MAX_ACCEPTANCE_ARGV))
+        commands.append(list(command))
+    return commands
+
+
+def validate_acceptance_timeout(value):
+    if value is None:
+        return ACCEPTANCE_TIMEOUT
+    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 3600:
+        raise ValueError("acceptance_timeout must be an integer from 1 to 3600")
+    return value
+
+
+def run_acceptance_commands(workdir, commands, timeout):
+    """Запускает команды приёмки по порядку в workdir до первой неудачи.
+
+    Возвращает (records, passed, output): records годны для журнала исходов
+    (argv, exit code, длительность — без вывода), output — хвост для ответа
+    ведущему. Пропущенные после сбоя команды помечаются skipped, а не
+    запускаются: дорогой прогон тестов ради уже проваленной приёмки ни к
+    чему, но состав проверки в журнале должен остаться полным.
+    """
+    records = []
+    outputs = []
+    stopped = False
+    for argv in commands:
+        if stopped:
+            records.append({"argv": list(argv), "exit_code": None, "duration_seconds": 0.0,
+                            "timed_out": False, "skipped": True})
+            continue
+        started = time.monotonic()
+        timed_out = False
+        env = os.environ.copy()
+        env["NO_COLOR"] = "1"
+        try:
+            proc = subprocess.run(list(argv), cwd=workdir, env=env, stdin=subprocess.DEVNULL,
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout)
+            exit_code = proc.returncode
+            output = proc.stdout.decode("utf-8", errors="replace") if proc.stdout else ""
+        except subprocess.TimeoutExpired as exc:
+            timed_out = True
+            exit_code = 124
+            output = (exc.output or b"").decode("utf-8", errors="replace") if isinstance(exc.output, (bytes, bytearray)) else ""
+        except OSError as exc:
+            exit_code = 127
+            output = "{}: {}".format(argv[0], exc)
+        records.append({"argv": list(argv), "exit_code": exit_code,
+                        "duration_seconds": round(time.monotonic() - started, 3),
+                        "timed_out": timed_out, "skipped": False})
+        outputs.append("$ {}\n{}".format(" ".join(argv), output))
+        if exit_code != 0:
+            stopped = True
+    passed = bool(records) and all(record["exit_code"] == 0 for record in records)
+    return records, passed, "".join(outputs)[-MAX_ACCEPTANCE_OUTPUT:]
+
 
 def cli_command(agent, task, mode, profile=None):
     if agent not in available_agents():
@@ -639,6 +818,8 @@ def usage_report(args):
         return "Budgets are tracked per task_id. Pass task_id to inspect a task's budget and usage."
     with open_db(USAGE_DB) as database:
         database.row_factory = sqlite3.Row
+        ensure_usage_columns(database)
+        database.commit()
         if task_id:
             rows = database.execute("SELECT * FROM agent_calls WHERE task_id = ? ORDER BY id", (task_id,)).fetchall()
             if not rows:
@@ -646,10 +827,21 @@ def usage_report(args):
             report = ["Usage for task_id {} ({} calls).".format(task_id, len(rows)), session_budget_line(task_id)]
             for row in rows:
                 usage = {key: row[key] for key in USAGE_FIELDS if row[key] is not None}
-                report.append("- {} | {} | {} / {} | exit {}{} | {:.1f}s | {}".format(
+                extras = []
+                if row["acceptance_status"]:
+                    extras.append("acceptance {}".format(row["acceptance_status"]))
+                if row["verdict"]:
+                    extras.append("verdict {}".format(row["verdict"]))
+                if row["profile"]:
+                    extras.append("profile {}".format(row["profile"]))
+                report.append("- {} | {} | {} / {} | exit {}{} | {:.1f}s | {}{}".format(
                     row["created_at"], row["agent"], row["mode"], row["model"], row["exit_code"],
                     " / timed out" if row["timed_out"] else "", row["duration_seconds"],
-                    usage_summary(usage) if row["usage_reported"] else "Token usage: not reported by CLI."))
+                    usage_summary(usage) if row["usage_reported"] else "Token usage: not reported by CLI.",
+                    " | " + "; ".join(extras) if extras else ""))
+            outcomes = outcome_summary(rows)
+            if outcomes:
+                report.append("Outcomes: {}.".format(outcomes))
             report.append("Counters by agent and model. Sums include only calls from that agent and model; (present/calls) is how many of those calls reported the counter. Groups are not combined.")
             report.extend("- " + group_line(group) for group in counter_groups(rows))
             report.append("Cache counters are shown as each provider reports them; do not infer a shared relationship between cache and input fields.")
@@ -667,8 +859,10 @@ def usage_report(args):
     report = ["Recent task usage. Counters are summed per agent and model only; (present/calls) is how many of those calls reported the counter."]
     for task in tasks:
         rows = calls_by_task.get(task["task_id"], [])
-        report.append("- {} | task_id={} | {} calls, {} with usage reported".format(
-            task["first_seen"], task["task_id"], len(rows), sum(row["usage_reported"] for row in rows)))
+        outcomes = outcome_summary(rows)
+        report.append("- {} | task_id={} | {} calls, {} with usage reported{}".format(
+            task["first_seen"], task["task_id"], len(rows), sum(row["usage_reported"] for row in rows),
+            " | " + outcomes if outcomes else ""))
         report.extend("  - " + group_line(group) for group in counter_groups(rows))
     report.append("Pass a task_id to inspect its individual calls. Records are stored locally at {}.".format(USAGE_DB))
     return "\n".join(report)
@@ -736,8 +930,14 @@ def drain_reader(reader, pid):
 
 
 def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
-            request_id=None, cancel_event=None):
-    """Запускает группу процессов и не отдаёт дочернему процессу stdin MCP."""
+            request_id=None, cancel_event=None, usage_extra=None, defer_store=False):
+    """Запускает группу процессов и не отдаёт дочернему процессу stdin MCP.
+
+    При defer_store строка журнала не пишется здесь: implement дополнит её
+    хэшем diff и приёмкой, которых в момент запуска ещё не существует, и
+    запишет сам. Возвращаемый флаг saved при этом всегда False — вызывающий
+    обязан записать строку сам.
+    """
     started = time.monotonic()
     task_id = resolve_task_id(task_id)
     if cancel_event is not None and cancel_event.is_set():
@@ -756,10 +956,12 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
         signal_child_group(process.pid, signal.SIGTERM)
     def finish(code, output, timed_out):
         output, usage = extract_usage(agent, output)
+        if defer_store:
+            return code, output[-MAX_OUTPUT:], timed_out, usage, False
         saved = True
         try:
             store_usage(task_id, agent, agent_model(agent, profile, mode) or "cli-default", mode,
-                        code, timed_out, time.monotonic() - started, usage)
+                        code, timed_out, time.monotonic() - started, usage, **(usage_extra or {}))
         except Exception as exc:
             saved = False
             sys.stderr.write("agent-orchestrator: unable to save usage metrics: {}\n".format(exc))
@@ -834,7 +1036,8 @@ def consult(args, request_id=None, cancel_event=None):
     statuses = {}
     with concurrent.futures.ThreadPoolExecutor(max_workers=len(agents)) as pool:
         futures = {pool.submit(execute, a, prompt, "research", path, CONSULT_TIMEOUT, profile,
-                               task_id, request_id, cancel_event): a for a in agents}
+                               task_id, request_id, cancel_event,
+                               usage_extra={"session_id": session_id, "profile": profile or DEFAULT_PROFILE}): a for a in agents}
         for future in concurrent.futures.as_completed(futures):
             agent = futures[future]
             try:
@@ -851,9 +1054,11 @@ def consult(args, request_id=None, cancel_event=None):
     return text_result(report, failed)
 
 def implement(agent, task, path, profile=None, task_id=None, session_id=None,
-              request_id=None, cancel_event=None):
+              request_id=None, cancel_event=None, acceptance_commands=None, acceptance_timeout=None):
     task_id = resolve_task_id(task_id)
     session_id = resolve_task_id(session_id)
+    acceptance_commands = validate_acceptance(acceptance_commands)
+    acceptance_timeout = validate_acceptance_timeout(acceptance_timeout)
     if cancel_event is not None and cancel_event.is_set():
         return "Implementation cancelled before worktree creation.", False
     root = repo_root(path)
@@ -867,31 +1072,85 @@ def implement(agent, task, path, profile=None, task_id=None, session_id=None,
     os.makedirs(os.path.dirname(worktree), exist_ok=True)
     augmented = task + "\n\nWork in this worktree only. Do not push, merge, or alter other worktrees. Do not commit; leave changes for the orchestrator to review. Summarize implementation and checks."
     reserve_agent_calls(task_id, [agent])
+    # Журнал пишется после diff и приёмки, которых при запуске ещё нет;
+    # состояние нужно обработчику ошибок ниже, чтобы завершённый вызов не
+    # потерялся из журнала при сбое сбора diff.
+    state = {"recorded": False, "saved": False}
+    code = None
+    output = None
+    timed_out = False
+    usage = {}
+    agent_duration = 0.0
+    diff_hash = None
+    acceptance_records = []
+    acceptance_status = "not_run"
+    acceptance_output = ""
+
+    def record_usage():
+        if state["recorded"]:
+            return state["saved"]
+        try:
+            store_usage(task_id, agent, agent_model(agent, profile, "implement") or "cli-default",
+                        "implement", code if code is not None else 1, timed_out, agent_duration, usage,
+                        session_id=session_id, profile=profile or DEFAULT_PROFILE,
+                        base_commit=base, diff_hash=diff_hash,
+                        acceptance_status=acceptance_status,
+                        acceptance=acceptance_records or None)
+            state["saved"] = True
+        except Exception as exc:
+            sys.stderr.write("agent-orchestrator: unable to save usage metrics: {}\n".format(exc))
+            sys.stderr.flush()
+        state["recorded"] = True
+        return state["saved"]
+
     try:
         git(root, "worktree", "add", "-b", branch, worktree, base)
         agent_cwd = worktree if relative_path == "." else os.path.join(worktree, relative_path)
         os.makedirs(agent_cwd, exist_ok=True)
-        code, output, timed_out, usage, saved = execute(
+        started = time.monotonic()
+        code, output, timed_out, usage, _saved = execute(
             agent, augmented, "implement", agent_cwd, DELEGATE_TIMEOUT, profile, task_id,
-            request_id, cancel_event)
+            request_id, cancel_event, defer_store=True)
+        agent_duration = time.monotonic() - started
         # intent-to-add включает новые файлы в возвращаемый diff.
         git(worktree, "add", "-N", "--", ".")
         status = git(worktree, "status", "--short", "--untracked-files=all").rstrip()
         names = git(worktree, "diff", base, "--name-only", "--").splitlines()
         stat = git(worktree, "diff", base, "--stat", "--").rstrip()
         diff = git(worktree, "diff", base, "--no-ext-diff", "--").rstrip()
+        diff_hash = hashlib.sha256(diff.encode("utf-8", errors="replace")).hexdigest()
+        if acceptance_commands and code == 0 and not timed_out:
+            acceptance_records, passed, acceptance_output = run_acceptance_commands(
+                worktree, acceptance_commands, acceptance_timeout)
+            acceptance_status = "passed" if passed else "failed"
+        elif acceptance_commands:
+            acceptance_status = "skipped"
+        saved = record_usage()
         if len(diff) > MAX_OUTPUT:
             diff = diff[:MAX_OUTPUT] + "\n...[diff truncated; full diff is in the worktree]"
+        if acceptance_status == "passed":
+            acceptance_line = "passed ({} commands)".format(len(acceptance_records))
+        elif acceptance_status == "failed":
+            acceptance_line = "failed"
+        elif acceptance_status == "skipped":
+            acceptance_line = "skipped (agent did not finish successfully)"
+        else:
+            acceptance_line = "not run (no acceptance_commands were supplied)"
         report = "Agent: {}\nExit code: {}{}\nWorktree: {}\nBranch: {}\nBase commit: {}\n".format(agent, code, " (timed out)" if timed_out else "", worktree, branch, base)
         if dirty:
             report += "Warning: source repository had uncommitted changes; they are not included in this worktree.\n"
-        report += "Task ID: {} (usage record {})\nChanged paths:\n{}\n\nStatus:\n{}\n\nDiff summary:\n{}\n\nDiff:\n{}\n\nAgent response:\n{}".format(task_id, "saved" if saved else "not saved", "\n".join(names) or "(none)", status or "clean", stat or "(no diff)", diff or "(no diff)", output)
-        return report, code == 0 and not timed_out
+        report += "Task ID: {} (usage record {})\nChanged paths:\n{}\n\nStatus:\n{}\n\nDiff summary:\n{}\n\nDiff:\n{}\n\nAcceptance: {}\n{}\nAgent response:\n{}".format(
+            task_id, "saved" if saved else "not saved", "\n".join(names) or "(none)", status or "clean",
+            stat or "(no diff)", diff or "(no diff)", acceptance_line,
+            acceptance_output or "(no acceptance output)", output)
+        return report, code == 0 and not timed_out and acceptance_status != "failed"
     except Exception as exc:
         # При ошибке Git после запуска сообщаем путь к сохранённой рабочей копии.
+        if code is not None:
+            record_usage()
         return ("Agent: {}\nWorktree: {}\nBranch: {}\nBase commit: {}\n"
                 "The worktree was preserved for inspection. Error collecting the final report: {}\n"
-                "Agent response:\n{}".format(agent, worktree, branch, base, exc, output if 'output' in locals() else "(agent did not start)"), False)
+                "Agent response:\n{}".format(agent, worktree, branch, base, exc, output if output is not None else "(agent did not start)"), False)
 
 def call_tool(name, args, request_id=None, cancel_event=None):
     if name == "agent_catalog":
@@ -905,6 +1164,8 @@ def call_tool(name, args, request_id=None, cancel_event=None):
         return "Current orchestrator: {}. Available peer agents:\n{}\n\nModel profiles (default: {}):\n{}\n\nEach agent can use a separate preferred model for research/complex reasoning and implementation. A selected profile overrides those role preferences; when no model is configured, the CLI's own default is used. Implementation runs in a Git worktree, not an operating-system sandbox; the selected CLI retains the user's permissions.".format(ORCHESTRATOR, "\n".join(agent_lines) or "(none)", DEFAULT_PROFILE, "\n".join(profile_lines))
     if name == "usage_report":
         return usage_report(args)
+    if name == "record_outcome":
+        return record_outcome(args)
     if cancel_event is not None and cancel_event.is_set():
         return text_result("Cancelled before agent launch.", True)
     task, path = validate_args(args)
@@ -919,14 +1180,21 @@ def call_tool(name, args, request_id=None, cancel_event=None):
     if mode == "implement":
         task_id = required_task_id(args)
         session_id = required_session_id(args)
+        acceptance_commands = validate_acceptance(args.get("acceptance_commands"))
+        acceptance_timeout = validate_acceptance_timeout(args.get("acceptance_timeout"))
         report, okay = implement(agent, task, path, profile, task_id, session_id,
-                                 request_id, cancel_event)
+                                 request_id, cancel_event,
+                                 acceptance_commands=acceptance_commands,
+                                 acceptance_timeout=acceptance_timeout)
         return text_result(report, not okay)
+    if args.get("acceptance_commands") is not None or args.get("acceptance_timeout") is not None:
+        raise ValueError("acceptance_commands and acceptance_timeout apply only to implement mode")
     task_id = required_task_id(args)
     session_id = required_session_id(args)
     reserve_agent_calls(task_id, [agent])
     code, output, timed_out, usage, saved = execute(
-        agent, task, mode, path, CONSULT_TIMEOUT, profile, task_id, request_id, cancel_event)
+        agent, task, mode, path, CONSULT_TIMEOUT, profile, task_id, request_id, cancel_event,
+        usage_extra={"session_id": session_id, "profile": profile or DEFAULT_PROFILE})
     return text_result("Task ID: {} (usage record {})\nAgent: {}\nExit code: {}{}\n{}".format(task_id, "saved" if saved else "not saved", agent, code, " (timed out)" if timed_out else "", output), code != 0 or timed_out)
 
 def run_tool_request(msg_id, params, cancel_event):
@@ -967,7 +1235,7 @@ def handle(request, executor=None):
     elif method == "initialize":
         result(msg_id, {"protocolVersion": "2025-03-26", "capabilities": {"tools": {}},
                         "serverInfo": {"name": "agent-orchestrator", "version": "0.4.5"},
-                        "instructions": "Для каждой задачи создавай свой task_id и повторяй его во всех вызовах delegate_agent и consult_agents в рамках этой задачи; session_id используется для идентификации чата. Лимит действует на одну задачу (task_id): {}. Обычно достаточно одного исполнителя; ведущий сам проверяет diff и проверки. Подключай других только при конкретном риске или нерешённом вопросе.".format(session_limit_phrase())})
+                        "instructions": "Для каждой задачи создавай свой task_id и повторяй его во всех вызовах delegate_agent и consult_agents в рамках этой задачи; session_id используется для идентификации чата. Лимит действует на одну задачу (task_id): {}. Обычно достаточно одного исполнителя; ведущий сам проверяет diff и проверки. Для implement фиксируй acceptance_commands до делегирования, мост запустит их в рабочей копии сам; после проверки diff запиши вердикт record_outcome. Подключай других только при конкретном риске или нерешённом вопросе.".format(session_limit_phrase())})
     elif method == "ping":
         result(msg_id, {})
     elif method == "tools/list":

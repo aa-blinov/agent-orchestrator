@@ -40,6 +40,10 @@ coverage/
 playwright-report/
 test-results/
 
+# Local research artefacts (notes and reports generated during analysis)
+research_notes/
+reports/
+
 # Logs and temporary files
 *.log
 tmp/
